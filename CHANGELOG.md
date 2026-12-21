@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.5 - 2026-12-21
+
+- Pin the test dependency `habluetooth` to 9.0.0 to restore test setup with
+  Home Assistant 2026.8.0. Version 10.0.1 lacks the helper used by the fixtures.
+- Document how to reproduce the CI checks and when to revisit the pin.
+
+Sensor behavior, configuration, and runtime dependencies are unchanged.
+
 ## v0.1.4 - 2026-11-27
 
 Requires Home Assistant 2026.8.0 or newer.

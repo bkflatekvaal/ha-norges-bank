@@ -14,20 +14,30 @@ Reviewed against the current upstream documentation on 2026-11-27:
 
 ## Validation status
 
-The [v0.1.3 validation run](https://github.com/bkflatekvaal/ha-norges-bank/actions/runs/45957246646)
-passed hassfest, repository validation, and all 30 tests on release commit
-`85a148bea90916e22f3a9debc82e024bc462a027`. The release was published after
-all jobs completed. Log inspection found no brand-image warnings, but repository
-validation warned about missing integration categories.
+The [v0.1.4 validation run](https://github.com/bkflatekvaal/ha-norges-bank/actions/runs/46001887215)
+passed all 30 tests, strict hassfest brand checks and all 10 Marketplace checks.
+For a new submission, link the jobs for the actual release commit.
 
-The v0.1.4 changes restore `finance`, declare `country: NO`, and make brand-image
-warnings fatal, matching the catalog's current admission workflow. The workflow
-runs the same `ghcr.io/home-assistant/hassfest:latest` container as the upstream
-hassfest action and catalog, plus `hacs/action@main`, with no ignored checks.
-New successful run and release links must accompany submission.
+### Reproduce the checks
 
-Tests target the minimum supported Home Assistant version, 2026.8.0; a green
-job does not establish runtime compatibility with every newer version.
+On Linux with Python 3.14.2 or newer in the 3.14 series, create a clean virtual
+environment and run the same commands as the Tests and lint job:
+
+```sh
+python -m pip install ".[test]"
+ruff check .
+ruff format --check .
+python -m pytest -q
+```
+
+Tests target Home Assistant 2026.8.0. The [December 21 run](https://github.com/bkflatekvaal/ha-norges-bank/actions/runs/50732594477)
+passed Ruff but failed during test setup because the fixtures patch
+`habluetooth.util.recover_adapter`, absent in 10.0.1. Only the test extra pins
+`habluetooth` to 9.0.0. Revisit this pin when updating Home Assistant and the
+pytest plugin together. Verify with a clean install before removing it.
+
+The other jobs run the published hassfest container, fail on brand-image
+warnings and validate the Marketplace repository without ignored checks.
 
 `hacs.json`, `hacs/action`, and `hacs/default` are still the required upstream
 technical names for Marketplace metadata, validation, and catalog submission.
@@ -38,8 +48,8 @@ Do not rename these to hypothetical Marketplace equivalents.
 - One integration in `custom_components/norges_bank`, with its runtime files,
   English and Norwegian translations, and local brand images.
 - Manifest has the required identity, version, documentation, issue tracker,
-  and code owner fields. Version `0.1.4` matches the `v0.1.4` release tag
-  and `Norges Bank v0.1.4` release title.
+  and code owner fields. Match the manifest version to the project version,
+  the `v<version>` tag and the `Norges Bank v<version>` release title.
 - Root `hacs.json` specifies the name, minimum supported Home Assistant, and
   `country: NO`. Norway is the target market (NOK quotations and Norwegian policy
   rate); this metadata is not a claim that the public API is geoblocked.
