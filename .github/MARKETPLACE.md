@@ -57,10 +57,8 @@ Do not rename these to hypothetical Marketplace equivalents.
   GitHub-recognized OSI-approved MIT license, and full GitHub releases.
 - No `norges_bank` domain in `https://next.home-assistant.io/integrations.json`,
   the exact upcoming-core source used by the catalog check.
-- Repository absent from all seven catalog feeds and the removed-repositories
-  feed at `https://data-v2.hacs.xyz/`.
-- Not in the shared catalog; no matching submission found in the catalog's
-  issues and pull requests at the review date.
+- [Catalog PR #17458](https://github.com/hacs/default/pull/17458) was merged on
+  2026-12-30. Users can search for Norges Bank directly in Marketplace.
 - `finance` is a current category for currency exchange rates. Its previous
   omission triggered a warning in the v0.1.3 repository validation log.
 
@@ -127,25 +125,12 @@ useful precedents, not a guarantee for this integration.
   Review of these areas is not a claim of a complete security audit or HA quality
   scale certification.
 
-## Submission checklist
+## Release checks
 
-1. Confirm the release commit passes all three jobs with no ignored checks and no
-   brand-image warnings. Inspect logs, not only job conclusions.
-2. Publish a full release after validation, with matching manifest/project
-   version, `v<version>` tag, and `Norges Bank v<version>` title. Use links to that
-   release and its successful validation jobs in the PR.
-3. Recheck catalog membership, removed entries, core-domain conflicts, and
-   pending submissions before opening a new PR.
-4. From the owner's personal fork, create `add-ha-norges-bank` from current
-   upstream `master`; add only `bkflatekvaal/ha-norges-bank` alphabetically to
-   the JSON list in `integration`. Enable maintainer edits.
-5. Fill the current upstream PR template completely. Do not request reviewers
-   or send unsolicited follow-up comments. If maintainers draft the PR, resolve
-   the reported issues and mark ready only when the fixes are released.
-6. After merge, update README installation instructions to lead with searching
-   for **Norges Bank** in Marketplace, retaining the link as a fallback.
+Confirm tests, lint, hassfest and Marketplace validation pass on the release
+commit before publishing. Match the project and manifest versions, use a
+`v<version>` tag and name the release `Norges Bank v<version>`.
 
-Catalog acceptance requires upstream review. Until then, users can install using
-the Marketplace custom-repository link in the README. A screenshot in the chat
-shows the installed integration, but no end-to-end installation test against a
-live Home Assistant instance was performed during this review.
+The [catalog review](https://github.com/hacs/default/pull/17458#pullrequestreview-6553529309)
+requested cleanup of deselected sensors. From v0.2.0, setup reconciles sensor
+registrations with the saved options after a successful first refresh.

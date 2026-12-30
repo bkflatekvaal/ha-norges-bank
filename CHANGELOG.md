@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.0 - 2026-12-30
+
+- Install Norges Bank directly from the Home Assistant Marketplace catalog.
+- Remove deselected currency and policy-rate sensors from the entity registry
+  when options reload. The first successful setup after upgrading also removes
+  previously deselected sensors that were left unavailable.
+- Keep selected currencies registered if missing from the API metadata. Other
+  configuration entries are unaffected.
+
+Requires Home Assistant 2026.8.0 or newer. Marketplace requires 2026.11 or newer.
+
 ## v0.1.5 - 2026-12-21
 
 - Pin the test dependency `habluetooth` to 9.0.0 to restore test setup with

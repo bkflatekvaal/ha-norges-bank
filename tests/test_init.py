@@ -5,11 +5,49 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.config_entries import ConfigEntryNotReady
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.norges_bank import async_setup_entry
 from custom_components.norges_bank.api import NorgesBankConnectionError
-from custom_components.norges_bank.const import CONF_CURRENCIES, DOMAIN
+from custom_components.norges_bank.const import (
+    CONF_CURRENCIES,
+    CONF_INCLUDE_POLICY_RATE,
+    DOMAIN,
+)
+
+
+async def test_reload_removes_only_deselected_sensors(
+    hass: HomeAssistant, mock_api: AsyncMock
+) -> None:
+    """Keep selected sensors and unrelated entries when options change."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_CURRENCIES: ["EUR", "SEK"], CONF_INCLUDE_POLICY_RATE: True},
+    )
+    entry.add_to_hass(hass)
+    other = MockConfigEntry(domain=DOMAIN)
+    other.add_to_hass(hass)
+    registry = er.async_get(hass)
+    unrelated = registry.async_get_or_create(
+        "sensor", DOMAIN, "norges_bank_usd", config_entry=other
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    eur = registry.async_get_entity_id("sensor", DOMAIN, "norges_bank_eur")
+    assert eur
+    for key in ("norges_bank_sek", "norges_bank_policy_rate"):
+        assert registry.async_get_entity_id("sensor", DOMAIN, key)
+
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_CURRENCIES: ["EUR"], CONF_INCLUDE_POLICY_RATE: False}
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get(eur) is not None
+    assert registry.async_get(unrelated.entity_id) is not None
+    for key in ("norges_bank_sek", "norges_bank_policy_rate"):
+        assert registry.async_get_entity_id("sensor", DOMAIN, key) is None
 
 
 async def test_setup_entry(
@@ -47,6 +85,10 @@ async def test_setup_entry_creates_issue_for_removed_currency(
     """A selected currency missing from metadata should create a repair issue."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_CURRENCIES: ["EUR", "JPY"]})
     entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    jpy = registry.async_get_or_create(
+        "sensor", DOMAIN, "norges_bank_jpy", config_entry=entry
+    )
 
     with (
         patch("custom_components.norges_bank.ir.async_create_issue") as create_issue,
@@ -56,6 +98,7 @@ async def test_setup_entry_creates_issue_for_removed_currency(
         await hass.async_block_till_done()
 
     assert entry.runtime_data.selected_currencies == ["EUR"]
+    assert registry.async_get(jpy.entity_id) is not None
     create_issue.assert_called_once()
     assert create_issue.call_args.kwargs["translation_placeholders"] == {
         "currencies": "JPY"

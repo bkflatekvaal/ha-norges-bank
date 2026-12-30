@@ -22,16 +22,11 @@ Rates are quoted in Norwegian kroner (NOK). Some currencies are quoted per **100
 
 Marketplace is built into **Home Assistant 2026.11 or newer**. The integration itself supports Home Assistant 2026.8.0 or newer through manual installation.
 
-For now, add this integration as a custom repository in [Marketplace](https://www.home-assistant.io/integrations/marketplace/).
+1. Open **Settings > Marketplace** and search for **Norges Bank**.
+2. Select **Install** and confirm the installation.
+3. Restart Home Assistant if prompted, then follow the setup instructions below.
 
 [![Open Norges Bank in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=bkflatekvaal&repository=ha-norges-bank&category=integration)
-
-1. Open **Settings > Marketplace** in Home Assistant.
-2. Open the menu and select **Custom repositories**.
-3. Enter `https://github.com/bkflatekvaal/ha-norges-bank` and select **Integration** as the category.
-4. Select **Add**, then open **Norges Bank** in Marketplace and select **Install**.
-5. Restart Home Assistant if prompted by Marketplace.
-6. Follow the setup instructions below.
 
 ### Manual installation
 
@@ -50,7 +45,7 @@ After installation, [set up Norges Bank in Home Assistant](https://my.home-assis
 2. Search for **Norges Bank**.
 3. Select the currencies you want to follow and whether to include the policy rate.
 
-To change your selection later, open **Settings > Devices & services > Norges Bank > Configure**. No YAML configuration is needed.
+To change your selection later, open **Settings > Devices & services > Norges Bank > Configure**. After you save, Home Assistant removes deselected currency and policy-rate sensors from the entity registry. Selecting them again creates new entries, so custom names and entity IDs may need to be restored. No YAML configuration is needed.
 
 Example sensors:
 
