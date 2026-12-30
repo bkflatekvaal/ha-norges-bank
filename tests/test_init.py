@@ -26,12 +26,7 @@ async def test_reload_removes_only_deselected_sensors(
         data={CONF_CURRENCIES: ["EUR", "SEK"], CONF_INCLUDE_POLICY_RATE: True},
     )
     entry.add_to_hass(hass)
-    other = MockConfigEntry(domain=DOMAIN)
-    other.add_to_hass(hass)
     registry = er.async_get(hass)
-    unrelated = registry.async_get_or_create(
-        "sensor", DOMAIN, "norges_bank_usd", config_entry=other
-    )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     eur = registry.async_get_entity_id("sensor", DOMAIN, "norges_bank_eur")
@@ -39,6 +34,12 @@ async def test_reload_removes_only_deselected_sensors(
     for key in ("norges_bank_sek", "norges_bank_policy_rate"):
         assert registry.async_get_entity_id("sensor", DOMAIN, key)
 
+    # Add the unrelated entry after startup so HA does not auto-load it.
+    other = MockConfigEntry(domain=DOMAIN, data={CONF_CURRENCIES: ["USD"]})
+    other.add_to_hass(hass)
+    unrelated = registry.async_get_or_create(
+        "sensor", DOMAIN, "norges_bank_usd", config_entry=other
+    )
     hass.config_entries.async_update_entry(
         entry, options={CONF_CURRENCIES: ["EUR"], CONF_INCLUDE_POLICY_RATE: False}
     )
