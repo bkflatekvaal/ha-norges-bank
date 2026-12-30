@@ -41,9 +41,7 @@ async def test_get_json_disables_redirects() -> None:
     result = await NorgesBankApi(session)._get_json(METADATA_URL)
 
     assert result == {"data": {}}
-    session.get.assert_called_once_with(
-        METADATA_URL, timeout=20, allow_redirects=False
-    )
+    session.get.assert_called_once_with(METADATA_URL, timeout=20, allow_redirects=False)
 
 
 async def test_get_latest_rates_parses_captured_response() -> None:
