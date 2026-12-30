@@ -14,6 +14,7 @@ from custom_components.norges_bank.api import (
     _resolve_attributes,
     _validate_json_limits,
 )
+from custom_components.norges_bank.const import METADATA_URL
 
 
 def _series_dimensions() -> list[dict]:
@@ -41,14 +42,15 @@ async def test_get_json_reads_bounded_response() -> None:
     session = MagicMock()
     session.get.return_value.__aenter__.return_value = response
 
-    result = await NorgesBankApi(session)._get_json("https://example.test")
+    result = await NorgesBankApi(session)._get_json(METADATA_URL)
 
     assert result == {"data": {}}
     session.get.assert_called_once_with(
-        "https://example.test",
+        METADATA_URL,
         timeout=20,
         headers={"Accept-Encoding": "identity"},
         auto_decompress=False,
+        allow_redirects=False,
     )
 
 
@@ -107,6 +109,23 @@ def test_json_limits_reject_excessive_nesting() -> None:
         pytest.raises(NorgesBankResponseError, match="nesting exceeds"),
     ):
         _validate_json_limits({"outer": {"inner": 1}})
+
+
+def _currency_metadata(unit_multiplier: object) -> dict:
+    return {
+        "data": {
+            "structure": {
+                "dimensions": {"series": _series_dimensions()},
+                "attributes": {
+                    "series": [
+                        {"id": "DECIMALS", "values": [{"id": "4"}]},
+                        {"id": "UNIT_MULT", "values": [{"id": unit_multiplier}]},
+                    ]
+                },
+            },
+            "dataSets": [{"series": {"0:1:0:0": {"attributes": [0, 0]}}}],
+        }
+    }
 
 
 async def test_get_latest_rates_parses_captured_response() -> None:
@@ -221,30 +240,49 @@ async def test_get_latest_rates_rejects_unrequested_currency(
         await api.async_get_latest_rates(["EUR"], currencies)
 
 
-async def test_get_currencies_resolves_unit_multiplier() -> None:
+@pytest.mark.parametrize(
+    ("unit_multiplier", "base_amount"),
+    [("0", 1), ("2", 100)],
+)
+async def test_get_currencies_resolves_unit_multiplier(
+    unit_multiplier: str, base_amount: int
+) -> None:
     """Metadata attributes should define the published base amount."""
     api = NorgesBankApi(MagicMock())
-    api._get_json = AsyncMock(
-        return_value={
-            "data": {
-                "structure": {
-                    "dimensions": {"series": _series_dimensions()},
-                    "attributes": {
-                        "series": [
-                            {"id": "DECIMALS", "values": [{"id": "4"}]},
-                            {"id": "UNIT_MULT", "values": [{"id": "2"}]},
-                        ]
-                    },
-                },
-                "dataSets": [{"series": {"0:1:0:0": {"attributes": [0, 0]}}}],
-            }
-        }
-    )
+    api._get_json = AsyncMock(return_value=_currency_metadata(unit_multiplier))
 
     result = await api.async_get_currencies()
 
-    assert result["SEK"].base_amount == 100
+    assert result["SEK"].base_amount == base_amount
     assert result["SEK"].decimal_places == 4
+
+
+@pytest.mark.parametrize(
+    "unit_multiplier",
+    ["-1", "1", "3", "10000000000", True, 2.5],
+)
+async def test_get_currencies_rejects_unsupported_unit_multiplier(
+    unit_multiplier: object,
+) -> None:
+    """Unsupported multipliers should fail before constructing currency metadata."""
+    api = NorgesBankApi(MagicMock())
+    api._get_json = AsyncMock(return_value=_currency_metadata(unit_multiplier))
+
+    with pytest.raises(NorgesBankResponseError, match="UNIT_MULT"):
+        await api.async_get_currencies()
+
+
+async def test_get_latest_rates_rejects_unsupported_unit_multiplier() -> None:
+    """The rate parser fallback should enforce the same multiplier boundary."""
+    fixture = Path(__file__).parent / "fixtures" / "latest_rates.json"
+    payload = json.loads(fixture.read_text("utf-8"))
+    attributes = payload["data"]["structure"]["attributes"]["series"]
+    attributes[2]["values"][0]["id"] = "10000000000"
+    api = NorgesBankApi(MagicMock())
+    api._get_json = AsyncMock(return_value=payload)
+
+    with pytest.raises(NorgesBankResponseError, match="UNIT_MULT"):
+        await api.async_get_latest_rates(["DKK"])
 
 
 async def test_get_currencies_rejects_invalid_response() -> None:
