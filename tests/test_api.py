@@ -2,15 +2,17 @@
 
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from custom_components.norges_bank import api as api_module
 from custom_components.norges_bank.api import (
     NorgesBankApi,
     NorgesBankResponseError,
     _latest_observation,
     _resolve_attributes,
+    _validate_json_limits,
 )
 
 
@@ -27,6 +29,84 @@ def _series_dimensions() -> list[dict]:
         {"id": "QUOTE_CUR", "values": [{"id": "NOK"}]},
         {"id": "TENOR", "values": [{"id": "SP"}]},
     ]
+
+
+async def test_get_json_reads_bounded_response() -> None:
+    """A response within the byte budget should retain ordinary JSON behavior."""
+    body = b'{"data": {}}'
+    response = MagicMock()
+    response.headers = {}
+    response.content_length = len(body)
+    response.content.read = AsyncMock(side_effect=[body, b""])
+    session = MagicMock()
+    session.get.return_value.__aenter__.return_value = response
+
+    result = await NorgesBankApi(session)._get_json("https://example.test")
+
+    assert result == {"data": {}}
+    session.get.assert_called_once_with(
+        "https://example.test",
+        timeout=20,
+        headers={"Accept-Encoding": "identity"},
+        auto_decompress=False,
+    )
+
+
+async def test_get_json_rejects_declared_oversize() -> None:
+    """An excessive Content-Length should be rejected before any body read."""
+    response = MagicMock()
+    response.headers = {}
+    response.content_length = api_module.MAX_RESPONSE_BYTES + 1
+    response.content.read = AsyncMock()
+    session = MagicMock()
+    session.get.return_value.__aenter__.return_value = response
+
+    with pytest.raises(NorgesBankResponseError, match="exceeds limit"):
+        await NorgesBankApi(session)._get_json("https://example.test")
+
+    response.content.read.assert_not_awaited()
+
+
+async def test_get_json_rejects_compressed_response() -> None:
+    """Unexpected compression cannot expand before the received-byte check."""
+    response = MagicMock()
+    response.headers = {"Content-Encoding": "gzip"}
+    response.content_length = 100
+    response.content.read = AsyncMock()
+    session = MagicMock()
+    session.get.return_value.__aenter__.return_value = response
+
+    with pytest.raises(NorgesBankResponseError, match="compressed response"):
+        await NorgesBankApi(session)._get_json("https://example.test")
+
+    response.content.read.assert_not_awaited()
+
+
+async def test_get_json_rejects_streamed_oversize() -> None:
+    """A chunked body should stop once received bytes exceed budget."""
+    response = MagicMock()
+    response.headers = {}
+    response.content_length = None
+    response.content.read = AsyncMock(side_effect=[b"12345678", b"9"])
+    session = MagicMock()
+    session.get.return_value.__aenter__.return_value = response
+
+    with (
+        patch.object(api_module, "MAX_RESPONSE_BYTES", 8),
+        pytest.raises(NorgesBankResponseError, match="exceeds limit"),
+    ):
+        await NorgesBankApi(session)._get_json("https://example.test")
+
+    assert response.content.read.await_count == 2
+
+
+def test_json_limits_reject_excessive_nesting() -> None:
+    """Decoded JSON nesting should be constrained before SDMX traversal."""
+    with (
+        patch.object(api_module, "MAX_JSON_DEPTH", 1),
+        pytest.raises(NorgesBankResponseError, match="nesting exceeds"),
+    ):
+        _validate_json_limits({"outer": {"inner": 1}})
 
 
 async def test_get_latest_rates_parses_captured_response() -> None:
@@ -110,6 +190,37 @@ async def test_get_latest_rates_uses_combined_request_and_latest_valid_value(
     assert "/B.EUR+SEK.NOK.SP" in url
 
 
+async def test_get_latest_rates_rejects_unrequested_currency(
+    currencies: dict,
+) -> None:
+    """A response cannot add a currency outside the bounded requested set."""
+    api = NorgesBankApi(MagicMock())
+    api._get_json = AsyncMock(
+        return_value={
+            "data": {
+                "structure": {
+                    "dimensions": {
+                        "series": _series_dimensions(),
+                        "observation": [
+                            {
+                                "id": "TIME_PERIOD",
+                                "values": [{"id": "2026-08-27"}],
+                            }
+                        ],
+                    },
+                    "attributes": {"series": []},
+                },
+                "dataSets": [
+                    {"series": {"0:1:0:0": {"observations": {"0": [105.2]}}}}
+                ],
+            }
+        }
+    )
+
+    with pytest.raises(NorgesBankResponseError, match="unrequested currency SEK"):
+        await api.async_get_latest_rates(["EUR"], currencies)
+
+
 async def test_get_currencies_resolves_unit_multiplier() -> None:
     """Metadata attributes should define the published base amount."""
     api = NorgesBankApi(MagicMock())
@@ -166,3 +277,15 @@ def test_latest_observation_uses_date_order() -> None:
         {"0": [11.8], "1": [11.7]},
         [{"id": "2026-08-27"}, {"id": "2026-08-26"}],
     ) == (11.8, "2026-08-27")
+
+
+def test_latest_observation_rejects_excessive_cardinality() -> None:
+    """Reject attacker-sized observation series instead of truncating them."""
+    with (
+        patch.object(api_module, "MAX_OBSERVATIONS_PER_SERIES", 1),
+        pytest.raises(NorgesBankResponseError, match="per series"),
+    ):
+        _latest_observation(
+            {"0": [11.8], "1": [11.7]},
+            [{"id": "2026-08-27"}, {"id": "2026-08-26"}],
+        )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 from datetime import date, timedelta
@@ -20,6 +21,27 @@ from .const import (
 from .models import CurrencyInfo, ExchangeRate, PolicyRate
 
 _LOGGER = logging.getLogger(__name__)
+
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_JSON_DEPTH = 20
+MAX_JSON_ITEMS = 50_000
+MAX_STRING_LENGTH = 4_096
+MAX_DIMENSIONS = 16
+MAX_VALUES_PER_DIMENSION = 256
+MAX_SERIES = 256
+MAX_ATTRIBUTES = 32
+MAX_ATTRIBUTE_VALUES = 256
+MAX_TOTAL_ATTRIBUTE_VALUES = 1_024
+MAX_OBSERVATIONS_PER_SERIES = 64
+MAX_TOTAL_OBSERVATIONS = 4_096
+MAX_OBSERVATION_FIELDS = MAX_ATTRIBUTES + 1
+MAX_CURRENCIES = 128
+MAX_RESULTS = MAX_CURRENCIES
+
+_READ_CHUNK_BYTES = 64 * 1024
+_MAX_DATASETS = 1
+_MAX_ATTRIBUTE_GROUPS = 8
+_MAX_SERIES_FIELDS = 16
 
 
 class NorgesBankApiError(Exception):
@@ -47,16 +69,22 @@ class NorgesBankApi:
         try:
             data = payload["data"]
             structure = data["structure"]
-            dataset = data["dataSets"][0]
+            datasets = _bounded_list(
+                data["dataSets"], "metadata data sets", _MAX_DATASETS
+            )
+            dataset = _bounded_dict(datasets[0], "metadata data set")
             dimensions = structure["dimensions"]["series"]
-            series = dataset["series"]
+            series = _bounded_dict(dataset["series"], "metadata series", MAX_SERIES)
         except (KeyError, IndexError, TypeError) as err:
             raise NorgesBankResponseError("Invalid metadata response") from err
 
-        dim_ids = [dimension["id"] for dimension in dimensions]
-        dim_values = {
-            dimension["id"]: dimension.get("values", []) for dimension in dimensions
-        }
+        dim_ids, dim_values = _parse_dimensions(dimensions, "metadata")
+        attribute_definitions = _series_attribute_definitions(structure, "metadata")
+        _validate_series_entries(
+            series,
+            "metadata",
+            include_observations=False,
+        )
 
         required = {"FREQ", "BASE_CUR", "QUOTE_CUR", "TENOR"}
         if not required.issubset(dim_ids):
@@ -65,6 +93,9 @@ class NorgesBankApi:
         currencies: dict[str, CurrencyInfo] = {}
 
         for series_key, series_data in series.items():
+            series_data = _bounded_dict(
+                series_data, "metadata series data", _MAX_SERIES_FIELDS
+            )
             key_parts = series_key.split(":")
             if len(key_parts) != len(dim_ids):
                 continue
@@ -88,14 +119,23 @@ class NorgesBankApi:
                 continue
 
             base = selected["BASE_CUR"]
-            code = str(base["id"])
-            name = str(base.get("name") or code)
+            code = _required_string(base.get("id"), "metadata currency code")
+            name = _optional_string(base.get("name"), code, "metadata currency name")
+
+            if code not in currencies and len(currencies) >= MAX_CURRENCIES:
+                raise NorgesBankResponseError(
+                    f"metadata currencies exceeds limit of {MAX_CURRENCIES}"
+                )
 
             # The metadata response contains UNIT_MULT as a series attribute.
             # Resolve it generically instead of relying on a fixed attribute index.
             attributes = _resolve_attributes(
-                structure.get("attributes", {}).get("series", []),
-                series_data.get("attributes", []),
+                attribute_definitions,
+                _bounded_list(
+                    series_data.get("attributes", []),
+                    "metadata series attributes",
+                    MAX_ATTRIBUTES,
+                ),
             )
             unit_multiplier = _safe_int(attributes.get("UNIT_MULT", {}).get("id"), 0)
             decimal_places = _optional_int(attributes.get("DECIMALS", {}).get("id"))
@@ -121,11 +161,19 @@ class NorgesBankApi:
         if not currencies:
             return {}
 
+        requested_codes: set[str] = set()
+        for code in currencies:
+            requested_codes.add(_required_string(code, "requested currency code"))
+            if len(requested_codes) > MAX_CURRENCIES:
+                raise NorgesBankResponseError(
+                    f"requested currencies exceeds limit of {MAX_CURRENCIES}"
+                )
+
         # A 14-day lookback safely spans weekends and ordinary holiday periods.
         end_period = date.today()
         start_period = end_period - timedelta(days=14)
 
-        codes = "+".join(sorted(set(currencies)))
+        codes = "+".join(sorted(requested_codes))
         url = (
             f"{API_BASE}/{FREQUENCY}.{codes}.{QUOTE_CURRENCY}.{TENOR}"
             "?format=sdmx-json"
@@ -138,19 +186,42 @@ class NorgesBankApi:
         try:
             data = payload["data"]
             structure = data["structure"]
-            dataset = data["dataSets"][0]
+            datasets = _bounded_list(
+                data["dataSets"], "exchange-rate data sets", _MAX_DATASETS
+            )
+            dataset = _bounded_dict(datasets[0], "exchange-rate data set")
             dimensions = structure["dimensions"]
-            series_dimensions = dimensions["series"]
-            observation_dimensions = dimensions["observation"]
-            series = dataset["series"]
+            series_dimensions = _bounded_list(
+                dimensions["series"], "exchange-rate series dimensions", MAX_DIMENSIONS
+            )
+            observation_dimensions = _bounded_list(
+                dimensions["observation"],
+                "exchange-rate observation dimensions",
+                MAX_DIMENSIONS,
+            )
+            series = _bounded_dict(
+                dataset["series"], "exchange-rate series", MAX_SERIES
+            )
         except (KeyError, IndexError, TypeError) as err:
             raise NorgesBankResponseError("Invalid exchange-rate response") from err
 
-        series_dim_ids = [dimension["id"] for dimension in series_dimensions]
-        series_dim_values = {
-            dimension["id"]: dimension.get("values", [])
-            for dimension in series_dimensions
-        }
+        if len(series_dimensions) + len(observation_dimensions) > MAX_DIMENSIONS:
+            raise NorgesBankResponseError(
+                f"exchange-rate dimensions exceeds limit of {MAX_DIMENSIONS}"
+            )
+
+        series_dim_ids, series_dim_values = _parse_dimensions(
+            series_dimensions, "exchange-rate series"
+        )
+        _parse_dimensions(observation_dimensions, "exchange-rate observation")
+        attribute_definitions = _series_attribute_definitions(
+            structure, "exchange-rate"
+        )
+        _validate_series_entries(
+            series,
+            "exchange-rate",
+            include_observations=True,
+        )
 
         time_dimension = next(
             (
@@ -167,6 +238,15 @@ class NorgesBankApi:
         result: dict[str, ExchangeRate] = {}
 
         for series_key, series_data in series.items():
+            series_data = _bounded_dict(
+                series_data, "exchange-rate series data", _MAX_SERIES_FIELDS
+            )
+            observations = _bounded_dict(
+                series_data.get("observations", {}),
+                "exchange-rate observations",
+                MAX_OBSERVATIONS_PER_SERIES,
+            )
+
             key_parts = series_key.split(":")
             if len(key_parts) != len(series_dim_ids):
                 continue
@@ -186,8 +266,11 @@ class NorgesBankApi:
             if not base:
                 continue
 
-            code = str(base["id"])
-            observations = series_data.get("observations", {})
+            code = _required_string(base.get("id"), "exchange-rate currency code")
+            if code not in requested_codes:
+                raise NorgesBankResponseError(
+                    f"Exchange-rate response included unrequested currency {code}"
+                )
             if not observations:
                 continue
 
@@ -199,18 +282,28 @@ class NorgesBankApi:
             info = None if currency_info is None else currency_info.get(code)
             if info is None:
                 attrs = _resolve_attributes(
-                    structure.get("attributes", {}).get("series", []),
-                    series_data.get("attributes", []),
+                    attribute_definitions,
+                    _bounded_list(
+                        series_data.get("attributes", []),
+                        "exchange-rate series attributes",
+                        MAX_ATTRIBUTES,
+                    ),
                 )
                 unit_multiplier = _safe_int(attrs.get("UNIT_MULT", {}).get("id"), 0)
                 decimal_places = _optional_int(attrs.get("DECIMALS", {}).get("id"))
                 info = CurrencyInfo(
                     code=code,
-                    name=str(base.get("name") or code),
+                    name=_optional_string(
+                        base.get("name"), code, "exchange-rate currency name"
+                    ),
                     unit_multiplier=unit_multiplier,
                     decimal_places=decimal_places,
                 )
 
+            if code not in result and len(result) >= MAX_RESULTS:
+                raise NorgesBankResponseError(
+                    f"exchange-rate results exceeds limit of {MAX_RESULTS}"
+                )
             result[code] = ExchangeRate(
                 currency=info,
                 value=value,
@@ -226,19 +319,40 @@ class NorgesBankApi:
         try:
             data = payload["data"]
             structure = data["structure"]
-            dataset = data["dataSets"][0]
+            datasets = _bounded_list(
+                data["dataSets"], "policy-rate data sets", _MAX_DATASETS
+            )
+            dataset = _bounded_dict(datasets[0], "policy-rate data set")
             dimensions = structure["dimensions"]
-            series_dimensions = dimensions["series"]
-            observation_dimensions = dimensions["observation"]
-            series = dataset["series"]
+            series_dimensions = _bounded_list(
+                dimensions["series"], "policy-rate series dimensions", MAX_DIMENSIONS
+            )
+            observation_dimensions = _bounded_list(
+                dimensions["observation"],
+                "policy-rate observation dimensions",
+                MAX_DIMENSIONS,
+            )
+            series = _bounded_dict(
+                dataset["series"], "policy-rate series", MAX_SERIES
+            )
         except (KeyError, IndexError, TypeError) as err:
             raise NorgesBankResponseError("Invalid policy-rate response") from err
 
-        dim_ids = [dimension["id"] for dimension in series_dimensions]
-        dim_values = {
-            dimension["id"]: dimension.get("values", [])
-            for dimension in series_dimensions
-        }
+        if len(series_dimensions) + len(observation_dimensions) > MAX_DIMENSIONS:
+            raise NorgesBankResponseError(
+                f"policy-rate dimensions exceeds limit of {MAX_DIMENSIONS}"
+            )
+
+        dim_ids, dim_values = _parse_dimensions(
+            series_dimensions, "policy-rate series"
+        )
+        _parse_dimensions(observation_dimensions, "policy-rate observation")
+        attribute_definitions = _series_attribute_definitions(structure, "policy-rate")
+        _validate_series_entries(
+            series,
+            "policy-rate",
+            include_observations=True,
+        )
         time_dimension = next(
             (
                 dimension
@@ -251,6 +365,15 @@ class NorgesBankApi:
             raise NorgesBankResponseError("TIME_PERIOD dimension is missing")
 
         for series_key, series_data in series.items():
+            series_data = _bounded_dict(
+                series_data, "policy-rate series data", _MAX_SERIES_FIELDS
+            )
+            observations = _bounded_dict(
+                series_data.get("observations", {}),
+                "policy-rate observations",
+                MAX_OBSERVATIONS_PER_SERIES,
+            )
+
             selected = _resolve_dimensions(dim_ids, dim_values, series_key)
             if selected is None or not (
                 selected.get("FREQ", {}).get("id") == FREQUENCY
@@ -261,7 +384,7 @@ class NorgesBankApi:
                 continue
 
             latest = _latest_observation(
-                series_data.get("observations", {}),
+                observations,
                 time_dimension.get("values", []),
             )
             if latest is None:
@@ -269,8 +392,12 @@ class NorgesBankApi:
 
             value, observation_date = latest
             attributes = _resolve_attributes(
-                structure.get("attributes", {}).get("series", []),
-                series_data.get("attributes", []),
+                attribute_definitions,
+                _bounded_list(
+                    series_data.get("attributes", []),
+                    "policy-rate series attributes",
+                    MAX_ATTRIBUTES,
+                ),
             )
             return PolicyRate(
                 value=value,
@@ -282,15 +409,257 @@ class NorgesBankApi:
 
     async def _get_json(self, url: str) -> dict[str, Any]:
         try:
-            async with self._session.get(url, timeout=20) as response:
+            # Apply the byte budget to exactly the representation that JSON will parse.
+            async with self._session.get(
+                url,
+                timeout=20,
+                headers={"Accept-Encoding": "identity"},
+                auto_decompress=False,
+            ) as response:
                 response.raise_for_status()
-                payload = await response.json(content_type=None)
-        except (ClientError, TimeoutError, ValueError) as err:
+                content_encoding = response.headers.get("Content-Encoding")
+                if (
+                    content_encoding is not None
+                    and content_encoding.strip().lower() not in {"", "identity"}
+                ):
+                    raise NorgesBankResponseError(
+                        "API returned an unsupported compressed response"
+                    )
+                if (
+                    response.content_length is not None
+                    and response.content_length > MAX_RESPONSE_BYTES
+                ):
+                    raise NorgesBankResponseError(
+                        f"API response exceeds limit of {MAX_RESPONSE_BYTES} bytes"
+                    )
+
+                body = bytearray()
+                while chunk := await response.content.read(
+                    min(_READ_CHUNK_BYTES, MAX_RESPONSE_BYTES + 1 - len(body))
+                ):
+                    body.extend(chunk)
+                    if len(body) > MAX_RESPONSE_BYTES:
+                        raise NorgesBankResponseError(
+                            f"API response exceeds limit of {MAX_RESPONSE_BYTES} bytes"
+                        )
+
+                payload = json.loads(body)
+        except (ClientError, TimeoutError, ValueError, RecursionError) as err:
             raise NorgesBankConnectionError(str(err)) from err
 
         if not isinstance(payload, dict):
             raise NorgesBankResponseError("API returned a non-object response")
+        _validate_json_limits(payload)
         return payload
+
+
+def _validate_json_limits(payload: Any) -> None:
+    """Reject JSON that exceeds the client's structural work budget."""
+    items = 0
+    pending: list[tuple[Any, int]] = [(payload, 0)]
+
+    while pending:
+        value, depth = pending.pop()
+        if depth > MAX_JSON_DEPTH:
+            raise NorgesBankResponseError(
+                f"API response nesting exceeds limit of {MAX_JSON_DEPTH}"
+            )
+
+        if isinstance(value, str):
+            if len(value) > MAX_STRING_LENGTH:
+                raise NorgesBankResponseError(
+                    f"API response string exceeds limit of {MAX_STRING_LENGTH}"
+                )
+            continue
+
+        if isinstance(value, list):
+            items += len(value)
+            if items > MAX_JSON_ITEMS:
+                raise NorgesBankResponseError(
+                    f"API response items exceeds limit of {MAX_JSON_ITEMS}"
+                )
+            pending.extend((item, depth + 1) for item in value)
+            continue
+
+        if isinstance(value, dict):
+            items += len(value)
+            if items > MAX_JSON_ITEMS:
+                raise NorgesBankResponseError(
+                    f"API response items exceeds limit of {MAX_JSON_ITEMS}"
+                )
+            for key, item in value.items():
+                if len(key) > MAX_STRING_LENGTH:
+                    raise NorgesBankResponseError(
+                        f"API response key exceeds limit of {MAX_STRING_LENGTH}"
+                    )
+                pending.append((item, depth + 1))
+
+
+def _bounded_list(value: Any, label: str, limit: int) -> list[Any]:
+    """Return a list after enforcing its cardinality limit."""
+    if not isinstance(value, list):
+        raise NorgesBankResponseError(f"{label} is not a list")
+    if len(value) > limit:
+        raise NorgesBankResponseError(f"{label} exceeds limit of {limit}")
+    return value
+
+
+def _bounded_dict(
+    value: Any,
+    label: str,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """Return an object after enforcing its cardinality limit."""
+    if not isinstance(value, dict):
+        raise NorgesBankResponseError(f"{label} is not an object")
+    if limit is not None and len(value) > limit:
+        raise NorgesBankResponseError(f"{label} exceeds limit of {limit}")
+    return value
+
+
+def _parse_dimensions(
+    value: Any,
+    context: str,
+) -> tuple[list[str], dict[str, list[dict[str, Any]]]]:
+    """Validate bounded SDMX dimensions and return their indexed values."""
+    dimensions = _bounded_list(value, f"{context} dimensions", MAX_DIMENSIONS)
+    dimension_ids: list[str] = []
+    dimension_values: dict[str, list[dict[str, Any]]] = {}
+
+    for dimension in dimensions:
+        definition = _bounded_dict(dimension, f"{context} dimension")
+        dimension_id = _required_string(
+            definition.get("id"), f"{context} dimension id"
+        )
+        if dimension_id in dimension_values:
+            raise NorgesBankResponseError(
+                f"{context} contains duplicate dimension {dimension_id}"
+            )
+        values = _bounded_list(
+            definition.get("values", []),
+            f"{context} dimension values",
+            MAX_VALUES_PER_DIMENSION,
+        )
+        for item in values:
+            _bounded_dict(item, f"{context} dimension value")
+        dimension_ids.append(dimension_id)
+        dimension_values[dimension_id] = values
+
+    return dimension_ids, dimension_values
+
+
+def _series_attribute_definitions(
+    structure: Any,
+    context: str,
+) -> list[dict[str, Any]]:
+    """Validate SDMX attribute definitions and return series attributes."""
+    structure = _bounded_dict(structure, f"{context} structure")
+    groups = _bounded_dict(
+        structure.get("attributes", {}),
+        f"{context} attribute groups",
+        _MAX_ATTRIBUTE_GROUPS,
+    )
+    total_definitions = 0
+    total_values = 0
+    series_definitions: list[dict[str, Any]] = []
+
+    for group_name, raw_definitions in groups.items():
+        definitions = _bounded_list(
+            raw_definitions, f"{context} {group_name} attributes", MAX_ATTRIBUTES
+        )
+        total_definitions += len(definitions)
+        if total_definitions > MAX_ATTRIBUTES:
+            raise NorgesBankResponseError(
+                f"{context} attributes exceeds limit of {MAX_ATTRIBUTES}"
+            )
+        for definition in definitions:
+            definition = _bounded_dict(
+                definition, f"{context} attribute definition"
+            )
+            values = _bounded_list(
+                definition.get("values", []),
+                f"{context} attribute values",
+                MAX_ATTRIBUTE_VALUES,
+            )
+            for item in values:
+                _bounded_dict(item, f"{context} attribute value")
+            total_values += len(values)
+            if total_values > MAX_TOTAL_ATTRIBUTE_VALUES:
+                raise NorgesBankResponseError(
+                    f"{context} attribute values exceeds limit of "
+                    f"{MAX_TOTAL_ATTRIBUTE_VALUES}"
+                )
+        if group_name == "series":
+            series_definitions = definitions
+
+    return series_definitions
+
+
+def _validate_series_entries(
+    series: dict[str, Any],
+    context: str,
+    *,
+    include_observations: bool,
+) -> None:
+    """Validate per-series attribute and observation collection budgets."""
+    total_observations = 0
+
+    for series_data in series.values():
+        series_data = _bounded_dict(
+            series_data, f"{context} series data", _MAX_SERIES_FIELDS
+        )
+        _bounded_list(
+            series_data.get("attributes", []),
+            f"{context} series attributes",
+            MAX_ATTRIBUTES,
+        )
+        if not include_observations:
+            continue
+
+        observations = _bounded_dict(
+            series_data.get("observations", {}),
+            f"{context} observations",
+            MAX_OBSERVATIONS_PER_SERIES,
+        )
+        total_observations += len(observations)
+        if total_observations > MAX_TOTAL_OBSERVATIONS:
+            raise NorgesBankResponseError(
+                f"{context} total observations exceeds limit of "
+                f"{MAX_TOTAL_OBSERVATIONS}"
+            )
+        for observation in observations.values():
+            if (
+                isinstance(observation, list)
+                and len(observation) > MAX_OBSERVATION_FIELDS
+            ):
+                raise NorgesBankResponseError(
+                    f"{context} observation fields exceeds limit of "
+                    f"{MAX_OBSERVATION_FIELDS}"
+                )
+
+
+def _required_string(value: Any, label: str) -> str:
+    """Return a required bounded string field."""
+    if not isinstance(value, str) or not value:
+        raise NorgesBankResponseError(f"{label} is not a non-empty string")
+    if len(value) > MAX_STRING_LENGTH:
+        raise NorgesBankResponseError(
+            f"{label} exceeds limit of {MAX_STRING_LENGTH}"
+        )
+    return value
+
+
+def _optional_string(value: Any, default: str, label: str) -> str:
+    """Return an optional bounded string field."""
+    if value is None or value == "":
+        return default
+    if not isinstance(value, str):
+        raise NorgesBankResponseError(f"{label} is not a string")
+    if len(value) > MAX_STRING_LENGTH:
+        raise NorgesBankResponseError(
+            f"{label} exceeds limit of {MAX_STRING_LENGTH}"
+        )
+    return value
 
 
 def _resolve_attributes(
@@ -298,13 +667,22 @@ def _resolve_attributes(
     values: list[int | None],
 ) -> dict[str, dict[str, Any]]:
     """Resolve SDMX indexed attributes to their value objects."""
+    if len(definitions) > MAX_ATTRIBUTES or len(values) > MAX_ATTRIBUTES:
+        raise NorgesBankResponseError(
+            f"series attributes exceeds limit of {MAX_ATTRIBUTES}"
+        )
     resolved: dict[str, dict[str, Any]] = {}
 
     for definition, raw_index in zip(definitions, values, strict=False):
         if raw_index is None:
             continue
         try:
-            resolved[definition["id"]] = definition.get("values", [])[int(raw_index)]
+            attribute_values = _bounded_list(
+                definition.get("values", []),
+                "attribute values",
+                MAX_ATTRIBUTE_VALUES,
+            )
+            resolved[definition["id"]] = attribute_values[int(raw_index)]
         except (KeyError, IndexError, TypeError, ValueError):
             continue
 
@@ -335,8 +713,24 @@ def _latest_observation(
     time_values: list[dict[str, Any]],
 ) -> tuple[float, str] | None:
     """Return the latest valid SDMX observation and its date."""
-    valid: list[tuple[str, float]] = []
+    if len(observations) > MAX_OBSERVATIONS_PER_SERIES:
+        raise NorgesBankResponseError(
+            "observations exceeds limit of "
+            f"{MAX_OBSERVATIONS_PER_SERIES} per series"
+        )
+    if len(time_values) > MAX_VALUES_PER_DIMENSION:
+        raise NorgesBankResponseError(
+            f"time values exceeds limit of {MAX_VALUES_PER_DIMENSION}"
+        )
+
+    latest: tuple[str, float] | None = None
     for raw_index, observation in observations.items():
+        if not isinstance(observation, list):
+            continue
+        if len(observation) > MAX_OBSERVATION_FIELDS:
+            raise NorgesBankResponseError(
+                f"observation fields exceeds limit of {MAX_OBSERVATION_FIELDS}"
+            )
         try:
             index = int(raw_index)
             if index < 0 or not observation or observation[0] is None:
@@ -346,14 +740,21 @@ def _latest_observation(
             observation_date = date.fromisoformat(
                 time_value.get("id") or time_value.get("name") or ""
             ).isoformat()
-        except (IndexError, KeyError, TypeError, ValueError, OverflowError):
+        except (
+            AttributeError,
+            IndexError,
+            KeyError,
+            TypeError,
+            ValueError,
+            OverflowError,
+        ):
             continue
-        if math.isfinite(value):
-            valid.append((observation_date, value))
-    if not valid:
+        if math.isfinite(value) and (latest is None or observation_date > latest[0]):
+            latest = (observation_date, value)
+    if latest is None:
         return None
 
-    observation_date, value = max(valid)
+    observation_date, value = latest
     return value, observation_date
 
 
