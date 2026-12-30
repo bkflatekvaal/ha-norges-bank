@@ -21,6 +21,8 @@ from .models import CurrencyInfo, ExchangeRate, PolicyRate
 
 _LOGGER = logging.getLogger(__name__)
 
+_SUPPORTED_UNIT_MULTIPLIERS = frozenset({0, 2})
+
 
 class NorgesBankApiError(Exception):
     """Base API error."""
@@ -97,7 +99,9 @@ class NorgesBankApi:
                 structure.get("attributes", {}).get("series", []),
                 series_data.get("attributes", []),
             )
-            unit_multiplier = _safe_int(attributes.get("UNIT_MULT", {}).get("id"), 0)
+            unit_multiplier = _parse_unit_multiplier(
+                attributes.get("UNIT_MULT", {}).get("id")
+            )
             decimal_places = _optional_int(attributes.get("DECIMALS", {}).get("id"))
 
             currencies[code] = CurrencyInfo(
@@ -202,7 +206,9 @@ class NorgesBankApi:
                     structure.get("attributes", {}).get("series", []),
                     series_data.get("attributes", []),
                 )
-                unit_multiplier = _safe_int(attrs.get("UNIT_MULT", {}).get("id"), 0)
+                unit_multiplier = _parse_unit_multiplier(
+                    attrs.get("UNIT_MULT", {}).get("id")
+                )
                 decimal_places = _optional_int(attrs.get("DECIMALS", {}).get("id"))
                 info = CurrencyInfo(
                     code=code,
@@ -357,11 +363,22 @@ def _latest_observation(
     return value, observation_date
 
 
-def _safe_int(value: Any, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
+def _parse_unit_multiplier(value: Any) -> int:
+    """Return a supported multiplier from an SDMX attribute value."""
+    if value is None:
+        return 0
+    if isinstance(value, str):
+        if value == "0":
+            return 0
+        if value == "2":
+            return 2
+    elif (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and value in _SUPPORTED_UNIT_MULTIPLIERS
+    ):
+        return value
+    raise NorgesBankResponseError("Unsupported UNIT_MULT in API response")
 
 
 def _optional_int(value: Any) -> int | None:
