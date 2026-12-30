@@ -337,9 +337,7 @@ class NorgesBankApi:
                 "policy-rate observation dimensions",
                 MAX_DIMENSIONS,
             )
-            series = _bounded_dict(
-                dataset["series"], "policy-rate series", MAX_SERIES
-            )
+            series = _bounded_dict(dataset["series"], "policy-rate series", MAX_SERIES)
         except (KeyError, IndexError, TypeError) as err:
             raise NorgesBankResponseError("Invalid policy-rate response") from err
 
@@ -348,9 +346,7 @@ class NorgesBankApi:
                 f"policy-rate dimensions exceeds limit of {MAX_DIMENSIONS}"
             )
 
-        dim_ids, dim_values = _parse_dimensions(
-            series_dimensions, "policy-rate series"
-        )
+        dim_ids, dim_values = _parse_dimensions(series_dimensions, "policy-rate series")
         _parse_dimensions(observation_dimensions, "policy-rate observation")
         attribute_definitions = _series_attribute_definitions(structure, "policy-rate")
         _validate_series_entries(
@@ -534,9 +530,7 @@ def _parse_dimensions(
 
     for dimension in dimensions:
         definition = _bounded_dict(dimension, f"{context} dimension")
-        dimension_id = _required_string(
-            definition.get("id"), f"{context} dimension id"
-        )
+        dimension_id = _required_string(definition.get("id"), f"{context} dimension id")
         if dimension_id in dimension_values:
             raise NorgesBankResponseError(
                 f"{context} contains duplicate dimension {dimension_id}"
@@ -579,9 +573,7 @@ def _series_attribute_definitions(
                 f"{context} attributes exceeds limit of {MAX_ATTRIBUTES}"
             )
         for definition in definitions:
-            definition = _bounded_dict(
-                definition, f"{context} attribute definition"
-            )
+            definition = _bounded_dict(definition, f"{context} attribute definition")
             values = _bounded_list(
                 definition.get("values", []),
                 f"{context} attribute values",
@@ -649,9 +641,7 @@ def _required_string(value: Any, label: str) -> str:
     if not isinstance(value, str) or not value:
         raise NorgesBankResponseError(f"{label} is not a non-empty string")
     if len(value) > MAX_STRING_LENGTH:
-        raise NorgesBankResponseError(
-            f"{label} exceeds limit of {MAX_STRING_LENGTH}"
-        )
+        raise NorgesBankResponseError(f"{label} exceeds limit of {MAX_STRING_LENGTH}")
     return value
 
 
@@ -662,9 +652,7 @@ def _optional_string(value: Any, default: str, label: str) -> str:
     if not isinstance(value, str):
         raise NorgesBankResponseError(f"{label} is not a string")
     if len(value) > MAX_STRING_LENGTH:
-        raise NorgesBankResponseError(
-            f"{label} exceeds limit of {MAX_STRING_LENGTH}"
-        )
+        raise NorgesBankResponseError(f"{label} exceeds limit of {MAX_STRING_LENGTH}")
     return value
 
 
@@ -721,8 +709,7 @@ def _latest_observation(
     """Return the latest valid SDMX observation and its date."""
     if len(observations) > MAX_OBSERVATIONS_PER_SERIES:
         raise NorgesBankResponseError(
-            "observations exceeds limit of "
-            f"{MAX_OBSERVATIONS_PER_SERIES} per series"
+            f"observations exceeds limit of {MAX_OBSERVATIONS_PER_SERIES} per series"
         )
     if len(time_values) > MAX_VALUES_PER_DIMENSION:
         raise NorgesBankResponseError(

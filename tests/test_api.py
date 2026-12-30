@@ -229,9 +229,7 @@ async def test_get_latest_rates_rejects_unrequested_currency(
                     },
                     "attributes": {"series": []},
                 },
-                "dataSets": [
-                    {"series": {"0:1:0:0": {"observations": {"0": [105.2]}}}}
-                ],
+                "dataSets": [{"series": {"0:1:0:0": {"observations": {"0": [105.2]}}}}],
             }
         }
     )
