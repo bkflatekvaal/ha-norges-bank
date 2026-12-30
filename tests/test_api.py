@@ -12,6 +12,7 @@ from custom_components.norges_bank.api import (
     _latest_observation,
     _resolve_attributes,
 )
+from custom_components.norges_bank.const import METADATA_URL
 
 
 def _series_dimensions() -> list[dict]:
@@ -44,6 +45,22 @@ def _currency_metadata(unit_multiplier: object) -> dict:
             "dataSets": [{"series": {"0:1:0:0": {"attributes": [0, 0]}}}],
         }
     }
+
+
+async def test_get_json_disables_redirects() -> None:
+    """Fixed-origin requests must not follow an upstream redirect."""
+    session = MagicMock()
+    response = MagicMock()
+    response.json = AsyncMock(return_value={"data": {}})
+    session.get.return_value.__aenter__ = AsyncMock(return_value=response)
+    session.get.return_value.__aexit__ = AsyncMock(return_value=None)
+
+    result = await NorgesBankApi(session)._get_json(METADATA_URL)
+
+    assert result == {"data": {}}
+    session.get.assert_called_once_with(
+        METADATA_URL, timeout=20, allow_redirects=False
+    )
 
 
 async def test_get_latest_rates_parses_captured_response() -> None:

@@ -288,7 +288,9 @@ class NorgesBankApi:
 
     async def _get_json(self, url: str) -> dict[str, Any]:
         try:
-            async with self._session.get(url, timeout=20) as response:
+            async with self._session.get(
+                url, timeout=20, allow_redirects=False
+            ) as response:
                 response.raise_for_status()
                 payload = await response.json(content_type=None)
         except (ClientError, TimeoutError, ValueError) as err:
