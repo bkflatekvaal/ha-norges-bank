@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from homeassistant.config_entries import ConfigEntry
@@ -66,13 +65,11 @@ class NorgesBankCoordinator(DataUpdateCoordinator[dict[str, ExchangeRate]]):
     async def _async_update_data(self) -> dict[str, ExchangeRate]:
         try:
             if self.include_policy_rate:
-                data, self.policy_rate = await asyncio.gather(
-                    self.api.async_get_latest_rates(
-                        self.selected_currencies,
-                        self.currencies,
-                    ),
-                    self.api.async_get_policy_rate(),
+                data = await self.api.async_get_latest_rates(
+                    self.selected_currencies,
+                    self.currencies,
                 )
+                self.policy_rate = await self.api.async_get_policy_rate()
             else:
                 data = await self.api.async_get_latest_rates(
                     self.selected_currencies,
