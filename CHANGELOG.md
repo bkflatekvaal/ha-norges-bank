@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.1 - 2026-12-31
+
+- Reject HTTP redirects so requests stay on the Norges Bank API host (#2).
+- Accept only supported currency multipliers for rates quoted per 1 or 100
+  units. Invalid multipliers now stop the update (#3).
+- Limit the size and complexity of API responses to protect Home Assistant
+  from excessive memory and CPU use. When enabled, the policy rate is fetched
+  after the exchange rates (#4).
+
+Requires Home Assistant 2026.8.0 or newer. Marketplace requires 2026.11 or newer.
+
 ## v0.2.0 - 2026-12-30
 
 - Install Norges Bank directly from the Home Assistant Marketplace catalog.
