@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.2 - 2027-01-01
+
+- Display missing currency codes as plain text in Home Assistant Repairs so
+  previously saved values cannot create Markdown links (#5).
+- Validate currency codes from Norges Bank while retaining support for the
+  I44 import-weighted exchange rate index.
+
+Requires Home Assistant 2026.8.0 or newer. Marketplace requires 2026.11 or newer.
+
 ## v0.2.1 - 2026-12-31
 
 - Reject HTTP redirects so requests stay on the Norges Bank API host (#2).
