@@ -127,8 +127,7 @@ async def test_setup_entry_escapes_removed_currency_markdown(
 
     assert create_issue.call_args.kwargs["translation_placeholders"] == {
         "currencies": (
-            "&#91;Review&#93;&#40;https&#58;&#47;&#47;"
-            "attacker&#46;example&#41;"
+            "&#91;Review&#93;&#40;https&#58;&#47;&#47;attacker&#46;example&#41;"
         )
     }
 
