@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -43,6 +44,7 @@ _MAX_DATASETS = 1
 _MAX_ATTRIBUTE_GROUPS = 8
 _MAX_SERIES_FIELDS = 16
 _SUPPORTED_UNIT_MULTIPLIERS = frozenset({0, 2})
+_CURRENCY_CODE_PATTERN = re.compile(r"[A-Z]{3}")
 
 
 class NorgesBankApiError(Exception):
@@ -120,7 +122,7 @@ class NorgesBankApi:
                 continue
 
             base = selected["BASE_CUR"]
-            code = _required_string(base.get("id"), "metadata currency code")
+            code = _currency_code(base.get("id"), "metadata currency code")
             name = _optional_string(base.get("name"), code, "metadata currency name")
 
             if code not in currencies and len(currencies) >= MAX_CURRENCIES:
@@ -643,6 +645,16 @@ def _required_string(value: Any, label: str) -> str:
     if len(value) > MAX_STRING_LENGTH:
         raise NorgesBankResponseError(f"{label} exceeds limit of {MAX_STRING_LENGTH}")
     return value
+
+
+def _currency_code(value: Any, label: str) -> str:
+    """Accept three-letter currency codes and the import-weighted I44 index."""
+    code = _required_string(value, label)
+    if code != "I44" and _CURRENCY_CODE_PATTERN.fullmatch(code) is None:
+        raise NorgesBankResponseError(
+            f"{label} must be an uppercase three-letter currency code or I44"
+        )
+    return code
 
 
 def _optional_string(value: Any, default: str, label: str) -> str:

@@ -255,6 +255,39 @@ async def test_get_currencies_resolves_unit_multiplier(
     assert result["SEK"].decimal_places == 4
 
 
+async def test_get_currencies_accepts_import_weighted_index() -> None:
+    """Norges Bank publishes I44 alongside the three-letter currency codes."""
+    payload = _currency_metadata("0")
+    dimensions = payload["data"]["structure"]["dimensions"]["series"]
+    base_currency = next(item for item in dimensions if item["id"] == "BASE_CUR")
+    base_currency["values"][1]["id"] = "I44"
+    api = NorgesBankApi(MagicMock())
+    api._get_json = AsyncMock(return_value=payload)
+
+    result = await api.async_get_currencies()
+
+    assert result["I44"].code == "I44"
+
+
+@pytest.mark.parametrize(
+    "currency_code",
+    ["[Review](https://example.invalid)", "sek", "SE1", "I45", "ＳＥＫ"],
+)
+async def test_get_currencies_rejects_invalid_currency_code(
+    currency_code: str,
+) -> None:
+    """Metadata cannot expose nonstandard currency identifiers for selection."""
+    payload = _currency_metadata("0")
+    dimensions = payload["data"]["structure"]["dimensions"]["series"]
+    base_currency = next(item for item in dimensions if item["id"] == "BASE_CUR")
+    base_currency["values"][1]["id"] = currency_code
+    api = NorgesBankApi(MagicMock())
+    api._get_json = AsyncMock(return_value=payload)
+
+    with pytest.raises(NorgesBankResponseError, match="currency code"):
+        await api.async_get_currencies()
+
+
 @pytest.mark.parametrize(
     "unit_multiplier",
     ["-1", "1", "3", "10000000000", True, 2.5],
