@@ -106,6 +106,33 @@ async def test_setup_entry_creates_issue_for_removed_currency(
     }
 
 
+async def test_setup_entry_escapes_removed_currency_markdown(
+    hass: HomeAssistant, mock_api: AsyncMock
+) -> None:
+    """Legacy currency values should remain literal text in repair issues."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_CURRENCIES: ["EUR", "[Review](https://attacker.example)"],
+        },
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        patch("custom_components.norges_bank.ir.async_create_issue") as create_issue,
+        patch.object(hass.config_entries, "async_forward_entry_setups"),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert create_issue.call_args.kwargs["translation_placeholders"] == {
+        "currencies": (
+            "&#91;Review&#93;&#40;https&#58;&#47;&#47;"
+            "attacker&#46;example&#41;"
+        )
+    }
+
+
 async def test_setup_entry_clears_removed_currency_issue(
     hass: HomeAssistant, mock_api: AsyncMock
 ) -> None:

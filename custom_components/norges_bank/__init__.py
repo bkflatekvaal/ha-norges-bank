@@ -18,6 +18,14 @@ PLATFORMS = [Platform.SENSOR]
 type NorgesBankConfigEntry = ConfigEntry[NorgesBankCoordinator]
 
 
+def _escape_markdown(value: str) -> str:
+    """Encode a dynamic value so Markdown renders it as literal text."""
+    return "".join(
+        character if character.isalnum() else f"&#{ord(character)};"
+        for character in value
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: NorgesBankConfigEntry,
@@ -45,7 +53,9 @@ async def async_setup_entry(
             is_persistent=False,
             severity=ir.IssueSeverity.ERROR,
             translation_key="removed_currencies",
-            translation_placeholders={"currencies": ", ".join(missing)},
+            translation_placeholders={
+                "currencies": ", ".join(_escape_markdown(code) for code in missing)
+            },
         )
     else:
         ir.async_delete_issue(hass, DOMAIN, "removed_currencies")
