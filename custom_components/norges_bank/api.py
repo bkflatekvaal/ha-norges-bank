@@ -648,11 +648,11 @@ def _required_string(value: Any, label: str) -> str:
 
 
 def _currency_code(value: Any, label: str) -> str:
-    """Return an uppercase three-letter currency code."""
+    """Accept three-letter currency codes and the import-weighted I44 index."""
     code = _required_string(value, label)
-    if _CURRENCY_CODE_PATTERN.fullmatch(code) is None:
+    if code != "I44" and _CURRENCY_CODE_PATTERN.fullmatch(code) is None:
         raise NorgesBankResponseError(
-            f"{label} is not an uppercase three-letter currency code"
+            f"{label} must be an uppercase three-letter currency code or I44"
         )
     return code
 
